@@ -287,7 +287,13 @@
         <div id="list">No items</div>
 
         <div class="section-footer">
-          <button class="secondary" onclick="submitSession()">Submit</button>
+          <button
+  id="submitButton"
+  class="secondary"
+  onclick="submitSession()"
+>
+  Submit
+</button>
         </div>
       </section>
 
@@ -323,6 +329,20 @@
           </div>
           <div id="searchResults"></div>
         </div>
+<div class="panel-block">
+  <h3>Update Medication Master (CSV)</h3>
+
+<div class="field-group">
+  <input type="file" id="medCsvFile" accept=".csv" />
+  <button id="uploadBtn" class="primary" onclick="uploadMedCSV()">
+    Upload CSV
+  </button>
+</div>
+  </div>
+
+  </small>
+</div>
+
       </aside>
     </div>
   </div>
@@ -340,6 +360,10 @@ window.lastLogs = [];
 let scannerActive = false;
 let scannerPaused = false;
 let resumeTimer = null;
+
+let isSubmitting= false;
+let isUploadingMedCSV = false;
+
 
 async function loadData() {
   try {
@@ -481,12 +505,34 @@ function updateList() {
     return;
   }
 
-  el.innerHTML = sessionItems.map((item, i) => `
+el.innerHTML = sessionItems.map((item, i) => {
+
+  let displayText;
+
+  if (item.type === "scan") {
+    const medName = medicationLookup[item.text] || "[NOT IN FORMULARY:MANUAL ENTRY]";
+
+    displayText = `
+      <div>
+        <b>${i + 1}. ${medName}</b><br>
+        <small>${item.text}</small>
+      </div>
+    `;
+  } else {
+    displayText = `
+      <div>
+        <b>${i + 1}. ${item.text}</b>
+      </div>
+    `;
+  }
+
+  return `
     <div class="card">
-      ${i + 1}. ${item.text}
+      ${displayText}
       <button onclick="removeItem(${i})">❌</button>
     </div>
-  `).join("");
+  `;
+}).join("");
 }
 
 function removeItem(i) {
@@ -511,6 +557,10 @@ function addManual() {
 // ---------------- SUBMIT ----------------
 async function submitSession() {
 
+  if (isSubmitting) {
+    return;
+  }
+
   const ward = document.getElementById("ward").value;
   const bed = document.getElementById("bed").value || "NA";
   const tube = document.getElementById("tube").value || "NA";
@@ -520,9 +570,17 @@ async function submitSession() {
     return;
   }
 
+  isSubmitting = true;
+
+  const submitBtn = document.getElementById("submitButton");
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Submitting...";
+
   try {
-    for (const item of sessionItems) {
-      const code = item.text;
+
+    const itemsToSubmit = [...sessionItems];
+
+    for (const item of itemsToSubmit) {
 
       const response = await fetch(scriptURL, {
         method: "POST",
@@ -531,7 +589,7 @@ async function submitSession() {
           ward,
           bed,
           tube,
-          code
+          code: item.text
         })
       });
 
@@ -544,14 +602,24 @@ async function submitSession() {
 
     sessionItems = [];
     updateList();
+
     sessionId = crypto.randomUUID();
+
     await loadData();
+
   } catch (err) {
+
     console.error(err);
     alert(`Submit failed: ${err.message}`);
+
+  } finally {
+
+    isSubmitting = false;
+
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Submit";
   }
 }
-
 // ---------------- SEARCH ----------------
 function searchLogs() {
   const medInput = document.getElementById("searchMed").value.trim().toLowerCase();
@@ -603,8 +671,85 @@ function searchLogs() {
     `;
   }).join("");
 }
+async function uploadMedCSV() {
 
+  if (isUploadingMedCSV) return;
+  isUploadingMedCSV = true;
+
+ const uploadBtn = document.getElementById("uploadBtn");
+
+if (!uploadBtn) {
+  console.error("Upload button not found in HTML (check id='uploadBtn')");
+  return;
+}
+  uploadBtn.disabled = true;
+  uploadBtn.textContent = "Uploading...";
+
+  try {
+
+    const confirmation = prompt(
+      "Enter confirmation code to update Medication Master:"
+    );
+
+    if (confirmation !== "Pharmacy") {
+      alert("Incorrect confirmation code");
+      return;
+    }
+
+    const fileInput = document.getElementById("medCsvFile");
+
+    if (!fileInput.files.length) {
+      alert("Please select a CSV file");
+      return;
+    }
+
+    const text = await fileInput.files[0].text();
+
+    const rows = text
+      .split("\n")
+      .map(r => r.trim())
+      .filter(r => r);
+
+    const list = [];
+
+    for (const row of rows) {
+      const parts = row.split(",");
+
+      const code = parts[parts.length - 1]?.trim();
+      const name = parts.slice(0, parts.length - 1).join(",").trim();
+
+      if (!code || !name) continue;
+
+      list.push({
+        code: code.trim(),
+        name: name.trim()
+      });
+    }
+
+    const res = await fetch(scriptURL, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "mergeMedMaster",
+        list: list
+      })
+    });
+
+    if (!res.ok) throw new Error("Upload failed");
+
+    alert("Medication master updated successfully");
+
+    await loadData();
+
+  } catch (err) {
+    console.error(err);
+    alert("Upload failed: " + err.message);
+
+  } finally {
+    isUploadingMedCSV = false;
+    uploadBtn.disabled = false;
+    uploadBtn.textContent = "Upload CSV";
+  }
+}
 </script>
-
 </body>
 </html>
